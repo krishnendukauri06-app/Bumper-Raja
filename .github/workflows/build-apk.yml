@@ -1,0 +1,157 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'index.html'
+      - 'icon-512.png'
+      - 'Icon-512.png'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+- name: Prepare web assets
+        run: |
+          mkdir -p www
+          cp index.html www/index.html
+          if [ -f manifest.json ]; then cp manifest.json www/manifest.json; fi
+          if [ -f icon-512.png ]; then
+            cp icon-512.png www/icon-512.png
+          elif [ -f Icon-512.png ]; then
+            cp Icon-512.png www/icon-512.png
+          fi
+
+      - name: Install Capacitor 8 and add Android platform
+        run: |
+          npm init -y
+          npm install --no-audit --no-fund @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8
+          cat <<'EOF' > capacitor.config.json
+          {
+            "appId": "com.bumperraja.game",
+            "appName": "Bumper Raja",
+            "webDir": "www",
+            "android": {
+              "allowMixedContent": false,
+              "backgroundColor": "#0f172a"
+            }
+          }
+          EOF
+          npx cap add android
+- name: Enable VIBRATE permission and apply app icon
+        run: |
+          python3 -m venv /tmp/icon-venv
+          /tmp/icon-venv/bin/pip install --quiet pillow
+          /tmp/icon-venv/bin/python - <<'PY'
+          import os
+          from PIL import Image, ImageDraw
+
+          # 1. Add VIBRATE permission to AndroidManifest.xml
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = f.read()
+          perm = '<uses-permission android:name="android.permission.VIBRATE" />'
+          if "android.permission.VIBRATE" not in manifest:
+              manifest = manifest.replace("</manifest>", f"    {perm}\n</manifest>", 1)
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(manifest)
+              print("Added VIBRATE permission.")
+
+          # 2. Generate Android legacy, round, and adaptive icons from icon-512.png
+          icon_src = None
+          for name in os.listdir("."):
+              if name.lower() == "icon-512.png":
+                  icon_src = name
+                  break
+
+          if not icon_src:
+              print("No icon-512.png found; keeping default icon.")
+          else:
+              img = Image.open(icon_src).convert("RGBA")
+              side = max(img.width, img.height)
+              sq = Image.new("RGBA", (side, side), (15, 23, 42, 255))
+              sq.paste(img, ((side - img.width) // 2, (side - img.height) // 2), img)
+res_dir = "android/app/src/main/res"
+              densities = {
+                  "mipmap-mdpi": (48, 108),
+                  "mipmap-hdpi": (72, 162),
+                  "mipmap-xhdpi": (96, 216),
+                  "mipmap-xxhdpi": (144, 324),
+                  "mipmap-xxxhdpi": (192, 432),
+              }
+              for folder, (legacy_sz, fg_sz) in densities.items():
+                  out_dir = os.path.join(res_dir, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+
+                  legacy = sq.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS)
+                  legacy.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+
+                  mask = Image.new("L", (legacy_sz, legacy_sz), 0)
+                  ImageDraw.Draw(mask).ellipse((0, 0, legacy_sz - 1, legacy_sz - 1), fill=255)
+                  rnd = Image.new("RGBA", (legacy_sz, legacy_sz), (0, 0, 0, 0))
+                  rnd.paste(legacy, (0, 0), mask)
+                  rnd.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+
+                  inner = int(fg_sz * 0.68)
+                  art = sq.resize((inner, inner), Image.Resampling.LANCZOS)
+                  fg = Image.new("RGBA", (fg_sz, fg_sz), (0, 0, 0, 0))
+                  off = (fg_sz - inner) // 2
+                  fg.paste(art, (off, off), art)
+                  fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
+
+              values_dir = os.path.join(res_dir, "values")
+              os.makedirs(values_dir, exist_ok=True)
+              with open(os.path.join(values_dir, "bumper_icon_bg.xml"), "w", encoding="utf-8") as f:
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="bumper_icon_bg">#0f172a</color>\n</resources>\n')
+anydpi_dir = os.path.join(res_dir, "mipmap-anydpi-v26")
+              os.makedirs(anydpi_dir, exist_ok=True)
+              adaptive_xml = (
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                  '    <background android:drawable="@color/bumper_icon_bg"/>\n'
+                  '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+                  '</adaptive-icon>\n'
+              )
+              with open(os.path.join(anydpi_dir, "ic_launcher.xml"), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+              with open(os.path.join(anydpi_dir, "ic_launcher_round.xml"), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+              print(f"Applied custom launcher icons from {icon_src}.")
+          PY
+
+      - name: Sync Capacitor and build debug APK
+        run: |
+          npx cap sync android
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../Bumper-Raja.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: Bumper-Raja.apk
+          path: Bumper-Raja.apk
+          archive: false
+          if-no-files-found: error
