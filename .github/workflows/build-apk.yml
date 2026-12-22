@@ -40,16 +40,17 @@ jobs:
           [ -f icon-512.png ] && cp icon-512.png www/icon-512.png || true
           [ -f Icon-512.png ] && cp Icon-512.png www/icon-512.png || true
 
-      - name: Install Capacitor and add Android
+      - name: Install Capacitor, AdMob, and add Android
         run: |
           npm init -y
-          npm install --no-audit --no-fund @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8
+          npm install --no-audit --no-fund @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @capacitor-community/admob
           printf '%s\n' '{"appId":"com.bumperraja.game","appName":"Bumper Raja","webDir":"www","android":{"allowMixedContent":false,"backgroundColor":"#0f172a"}}' > capacitor.config.json
           npx cap add android
 
-      - name: Add VIBRATE permission and app icon
+      - name: Add VIBRATE permission, AdMob App ID, and app icon
         run: |
           grep -q 'android.permission.VIBRATE' android/app/src/main/AndroidManifest.xml || sed -i 's|</manifest>|    <uses-permission android:name="android.permission.VIBRATE" />\n</manifest>|' android/app/src/main/AndroidManifest.xml
+          grep -q 'com.google.android.gms.ads.APPLICATION_ID' android/app/src/main/AndroidManifest.xml || sed -i 's|</application>|    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n</application>|' android/app/src/main/AndroidManifest.xml
           ICON=""
           if [ -f icon-512.png ]; then ICON="icon-512.png"; elif [ -f Icon-512.png ]; then ICON="Icon-512.png"; fi
           if [ -n "$ICON" ]; then
